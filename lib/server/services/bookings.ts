@@ -2,7 +2,7 @@ import "server-only";
 
 import type { AuthSession, VisitRequest, VisitStatus, VisitorType, VisitPurpose } from "@/lib/types";
 import { HOST_REQUIRED_PURPOSES, PUBLIC_VISITOR_TYPES } from "@/lib/types";
-import { fromMinutes, passExpiryFor, toMinutes } from "@/lib/settings";
+import { fromMinutes, passExpiryFor, toMinutes, visitingWindow } from "@/lib/settings";
 import { campusMinutesNow, todayInCampusTz } from "@/lib/utils";
 import { nextBookingRef, nextId, run, toInt, tx } from "../db";
 import { audit, notify, type Actor } from "../audit";
@@ -62,8 +62,7 @@ export interface SlotOption {
  */
 export function availableSlots(hostId: string | null, date: string): SlotOption[] {
   const settings = readSettings();
-  const windowFrom = toMinutes(settings.visitingHoursFrom);
-  const windowTo = toMinutes(settings.visitingHoursTo);
+  const { from: windowFrom, to: windowTo } = visitingWindow(settings);
 
   const availability = hostId ? findAvailability(hostId) : null;
   const slotMinutes = availability?.slotMinutes ?? settings.defaultMeetingMinutes;
@@ -93,7 +92,7 @@ export function availableSlots(hostId: string | null, date: string): SlotOption[
     const time = fromMinutes(m);
     if (taken.has(time)) {
       slots.push({ time, available: false, reason: "Already booked" });
-    } else if (isToday && m <= minutesNow) {
+    } else if (isToday && m < minutesNow) {
       slots.push({ time, available: false, reason: "Time has passed" });
     } else {
       slots.push({ time, available: true });
@@ -192,7 +191,9 @@ export async function createBooking(
   }
 
   const minutes = toMinutes(input.visitTime);
-  if (minutes < toMinutes(settings.visitingHoursFrom) || minutes >= toMinutes(settings.visitingHoursTo)) {
+  const { from, to } = visitingWindow(settings);
+  const isAllDay = from === 0 && to === 24 * 60;
+  if (!isAllDay && (minutes < from || minutes >= to)) {
     throw badRequest(
       `Visiting hours are ${settings.visitingHoursFrom} to ${settings.visitingHoursTo}.`,
       { visitTime: "Choose a time inside visiting hours." },
@@ -202,7 +203,7 @@ export async function createBooking(
   if (input.visitDate === today) {
     // Compare against the campus-local (IST) clock, not the server's UTC clock.
     const nowMins = campusMinutesNow();
-    if (minutes <= nowMins) {
+    if (minutes < nowMins) {
       throw badRequest("That time has already passed today.", {
         visitTime: "Choose a later time.",
       });

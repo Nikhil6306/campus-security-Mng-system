@@ -89,13 +89,14 @@ function resolveBooking(input: {
       // ignore URL parsing error and use raw string
     }
 
-    // Signed QR tokens must pass HMAC-SHA256 verification before DB lookup.
+    const byToken = findVisitByToken(rawToken);
+    if (byToken) return byToken;
+
+    // Signed QR tokens that are not stored verbatim must pass HMAC-SHA256 verification.
     if (rawToken.includes(".") && !verifyPassTokenSignature(rawToken)) {
       return undefined;
     }
 
-    const byToken = findVisitByToken(rawToken);
-    if (byToken) return byToken;
     // Older passes and hand-typed scans may carry the plain reference.
     const byRef = findVisit(rawToken);
     if (byRef) return byRef;
@@ -211,8 +212,10 @@ export function verifyPass(input: {
     // Compare whole minutes, not just the hour: truncating to the hour would
     // close a 23:59 gate at 23:00, and open an 07:30 gate half an hour early.
     const from = toMinutes(settings.visitingHoursFrom);
-    const to = toMinutes(settings.visitingHoursTo);
-    if (minutes < from || minutes >= to) {
+    const rawTo = toMinutes(settings.visitingHoursTo);
+    const to = rawTo >= 23 * 60 + 59 ? 24 * 60 : rawTo;
+    const isAllDay = from === 0 && to === 24 * 60;
+    if (!isAllDay && (minutes < from || minutes >= to)) {
       issues.push({
         code: "outside_hours",
         message: `Campus visiting hours are ${settings.visitingHoursFrom} to ${settings.visitingHoursTo}.`,

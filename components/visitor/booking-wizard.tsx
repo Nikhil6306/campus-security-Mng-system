@@ -39,7 +39,7 @@ import {
   type PublicBookingView,
 } from "@/lib/api";
 import type { VisitStatus } from "@/lib/types";
-import { cn, formatDate, todayInCampusTz } from "@/lib/utils";
+import { cn, formatDate, nowInCampusTz, todayInCampusTz } from "@/lib/utils";
 import {
   normaliseVehicleNumber,
   validateDepartureTime,
@@ -136,6 +136,16 @@ export function BookingWizard() {
   const [created, setCreated] = React.useState<PublicBookingView | null>(null);
   const [isDownloadingQr, setIsDownloadingQr] = React.useState<boolean>(false);
   const [hosts, setHosts] = React.useState<Array<{ id: string; name: string; department: string; designation: string }>>([]);
+
+  React.useEffect(() => {
+    const now = nowInCampusTz();
+    const hhmm = `${String(now.hours).padStart(2, "0")}:${String(now.minutes).padStart(2, "0")}`;
+    setForm((prev) => ({
+      ...prev,
+      visitDate: prev.visitDate || now.date,
+      arrivalTime: prev.visitDate ? prev.arrivalTime : hhmm,
+    }));
+  }, []);
 
   React.useEffect(() => {
     api.directory()
@@ -914,7 +924,7 @@ export function BookingWizard() {
               <div className="rounded-md border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground flex items-center gap-2">
                 <Clock className="h-4 w-4 shrink-0 text-primary" />
                 <span>
-                  Official campus visiting hours are <strong>09:00 AM to 05:00 PM</strong> (Asia/Kolkata timezone). Same-day visits must specify a future time.
+                  Campus entry is open <strong>24 hours (00:00 – 23:59 IST)</strong>. Select your visit date and an arrival time within that date (today&apos;s visits must not use a past time).
                 </span>
               </div>
 
@@ -947,7 +957,7 @@ export function BookingWizard() {
                   label="Expected Arrival Time"
                   required
                   error={errors.arrivalTime}
-                  hint="Between 09:00 and 17:00 IST."
+                  hint="Any time on the selected visit date (00:00 – 23:59 IST)."
                 >
                   <div className="relative">
                     <Clock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden />

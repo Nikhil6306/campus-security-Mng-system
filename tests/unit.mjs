@@ -263,13 +263,17 @@ function validateBookingDateTime(visitDate, visitTime, visitingHoursFrom, visiti
   if (visitDate < today) return { error: "past_date", message: "The visit date cannot be in the past." };
 
   const minutes = toMinutes(visitTime);
-  if (minutes < toMinutes(visitingHoursFrom) || minutes >= toMinutes(visitingHoursTo)) {
+  const fromMins = toMinutes(visitingHoursFrom);
+  const rawTo = toMinutes(visitingHoursTo);
+  const effectiveTo = rawTo >= 23 * 60 + 59 ? 24 * 60 : rawTo;
+  const isAllDay = fromMins === 0 && effectiveTo === 24 * 60;
+  if (!isAllDay && (minutes < fromMins || minutes >= effectiveTo)) {
     return { error: "outside_hours", message: `Visiting hours are ${visitingHoursFrom} to ${visitingHoursTo}.` };
   }
 
   if (visitDate === today) {
     const nowMins = campusMinutesNow();
-    if (minutes <= nowMins) return { error: "past_time", message: "That time has already passed today." };
+    if (minutes < nowMins) return { error: "past_time", message: "That time has already passed today." };
   }
   return null; // valid
 }
@@ -349,33 +353,38 @@ section("Booking date/time validation (IST-aware)");
 
 const VISIT_FROM = "07:00";
 const VISIT_TO  = "20:00";
+const ALL_DAY_FROM = "00:00";
+const ALL_DAY_TO   = "23:59";
 const campusNow = nowInCampusTz();
 const campusToday = campusNow.date;
 
-// A time that is definitely in the future today (next hour, capped to 19:00)
-const futureHour = Math.min(campusNow.hours + 1, 19);
+// A time that is definitely in the future today (next hour within 24h day, capped to 23:00)
+const futureHour = Math.min(campusNow.hours + 1, 23);
 const futureTimeToday = `${String(futureHour).padStart(2, "0")}:00`;
 
-// A time that has definitely passed today (1 hour ago, floored to 08:00, capped to 19:00 within visiting hours)
-const pastHour = Math.min(Math.max(campusNow.hours - 1, 8), 19);
+// A time that has definitely passed today (1 hour ago, floored to 00:00)
+const pastHour = Math.max(campusNow.hours - 1, 0);
 const pastTimeToday = `${String(pastHour).padStart(2, "0")}:00`;
 
 const futureDate1 = todayInCampusTz(1);
 const futureDate5 = todayInCampusTz(5);
 const pastDate    = todayInCampusTz(-1);
 
-test("booking a future time today is allowed", () => {
-  // Only run meaningful check if there is a future time available today
+test("booking a future time today is allowed under 24h hours", () => {
   if (futureHour > campusNow.hours) {
-    const result = validateBookingDateTime(campusToday, futureTimeToday, VISIT_FROM, VISIT_TO);
+    const result = validateBookingDateTime(campusToday, futureTimeToday, ALL_DAY_FROM, ALL_DAY_TO);
     assert.equal(result, null, `expected valid, got ${JSON.stringify(result)}`);
   }
 });
 
+test("booking 23:59 on a valid date is allowed under 24h hours", () => {
+  const result = validateBookingDateTime(futureDate1, "23:59", ALL_DAY_FROM, ALL_DAY_TO);
+  assert.equal(result, null, `expected valid for 23:59, got ${JSON.stringify(result)}`);
+});
+
 test("booking a past time today is rejected with past_time error", () => {
-  // Only meaningful if an hour has passed since visiting hours opened
-  if (campusNow.hours > 8) {
-    const result = validateBookingDateTime(campusToday, pastTimeToday, VISIT_FROM, VISIT_TO);
+  if (campusNow.hours > 0) {
+    const result = validateBookingDateTime(campusToday, pastTimeToday, ALL_DAY_FROM, ALL_DAY_TO);
     assert.equal(result?.error, "past_time", `expected past_time, got ${JSON.stringify(result)}`);
   }
 });

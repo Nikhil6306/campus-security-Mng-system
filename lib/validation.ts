@@ -102,12 +102,10 @@ export function validateDate(value: string, label = "Date"): string | undefined 
   return undefined;
 }
 
-/** Campus gates operate between 07:00 and 20:00 for scheduled visits. */
+/** Campus gates operate 24 hours (00:00 – 23:59) for scheduled visits. */
 export function validateTime(value: string, label = "Time"): string | undefined {
   if (!value) return `${label} is required.`;
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return "Enter a valid time.";
-  const [h] = value.split(":").map(Number);
-  if (h < 7 || h >= 20) return "Visiting hours are 07:00 – 20:00.";
   return undefined;
 }
 
@@ -122,12 +120,12 @@ export function validateVisitDate(value: string, label = "Visit date"): string |
   return undefined;
 }
 
-/** Validates arrival time against visiting hours and Asia/Kolkata current clock. */
+/** Validates arrival time against visiting hours (default 24h: 00:00–23:59) and Asia/Kolkata current clock. */
 export function validateVisitTime(
   date: string,
   time: string,
-  from = "09:00",
-  to = "17:00",
+  from = "00:00",
+  to = "23:59",
 ): string | undefined {
   if (!time) return "Expected arrival time is required.";
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return "Enter a valid time (HH:mm).";
@@ -136,15 +134,17 @@ export function validateVisitTime(
   const [fromH, fromM] = from.split(":").map(Number);
   const [toH, toM] = to.split(":").map(Number);
   const fromMinutes = fromH * 60 + fromM;
-  const toMinutes = toH * 60 + toM;
+  const rawToMinutes = toH * 60 + toM;
+  const effectiveTo = rawToMinutes >= 23 * 60 + 59 ? 24 * 60 : rawToMinutes;
+  const isAllDay = fromMinutes === 0 && effectiveTo === 24 * 60;
 
-  if (minutes < fromMinutes || minutes >= toMinutes) {
+  if (!isAllDay && (minutes < fromMinutes || minutes >= effectiveTo)) {
     return `Visiting hours are ${from} to ${to}.`;
   }
   const today = todayInCampusTz();
   if (date === today) {
     const nowMins = campusMinutesNow();
-    if (minutes <= nowMins) {
+    if (minutes < nowMins) {
       return "That time has already passed today.";
     }
   }

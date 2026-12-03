@@ -11,22 +11,24 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
  *    before any database lookup is trusted.
  */
 
-function getPassSecret(): string {
-  const secret =
-    process.env.PASS_TOKEN_SECRET?.trim() ||
-    process.env.JWT_ACCESS_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+function getPassSecrets(): string[] {
+  const candidates = [
+    process.env.PASS_TOKEN_SECRET?.trim(),
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+    process.env.JWT_ACCESS_SECRET?.trim(),
+  ].filter((value): value is string => Boolean(value));
 
-  if (secret) return secret;
+  const secrets = Array.from(new Set(candidates));
+  if (secrets.length > 0) return secrets;
   if (process.env.NODE_ENV === "production") {
-    throw new Error("PASS_TOKEN_SECRET or JWT_ACCESS_SECRET must be set in production.");
+    throw new Error("PASS_TOKEN_SECRET or SUPABASE_SERVICE_ROLE_KEY must be set in production.");
   }
-  return "csms-local-dev-pass-token-secret";
+  return ["csms-local-dev-pass-token-secret"];
 }
 
 /** Generates a new HMAC-SHA256 signed QR pass token. */
 export function signPassToken(nonce = randomBytes(24).toString("hex")): string {
-  const sig = createHmac("sha256", getPassSecret()).update(nonce).digest("base64url");
+  const sig = createHmac("sha256", getPassSecrets()[0]).update(nonce).digest("base64url");
   return `${nonce}.${sig}`;
 }
 
@@ -34,7 +36,7 @@ export function signPassToken(nonce = randomBytes(24).toString("hex")): string {
  * Verifies the HMAC-SHA256 signature on a signed QR pass token.
  * Legacy unsigned tokens (no `.` separator) return `true` only if they are
  * 48-char hex strings and still have to match a DB row; any token containing
- * `.` must pass constant-time HMAC verification.
+ * `.` must pass constant-time HMAC verification against a configured secret.
  */
 export function verifyPassTokenSignature(token: string): boolean {
   const trimmed = token.trim();
@@ -46,8 +48,10 @@ export function verifyPassTokenSignature(token: string): boolean {
   const sig = trimmed.slice(dot + 1);
   if (!nonce || !sig) return false;
 
-  const expected = createHmac("sha256", getPassSecret()).update(nonce).digest("base64url");
   const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return getPassSecrets().some((secret) => {
+    const expected = createHmac("sha256", secret).update(nonce).digest("base64url");
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
 }
