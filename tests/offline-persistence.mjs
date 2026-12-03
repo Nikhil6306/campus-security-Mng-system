@@ -10,11 +10,15 @@
  */
 
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 
-const DB_PATH = resolve(process.cwd(), process.env.DATABASE_FILE ?? ".data/campus-security.db");
+const DB_PATH = process.env.DATABASE_FILE
+  ? resolve(process.cwd(), process.env.DATABASE_FILE)
+  : join(tmpdir(), `csms-offline-test-${process.pid}-${Date.now()}.db`);
+const USING_TEMP_DB = !process.env.DATABASE_FILE;
 const db = new DatabaseSync(DB_PATH);
 
 let passed = 0;
@@ -346,6 +350,15 @@ test("Verifies schema.ts contains sync_outbox DDL and unique index", () => {
 // ---------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------
+try {
+  db.prepare("DELETE FROM sync_outbox WHERE record_id LIKE 'DSVV-TEST-OFFLINE-%'").run();
+  db.close();
+  if (USING_TEMP_DB) {
+    rmSync(DB_PATH, { force: true });
+  }
+} catch {
+  // Best-effort test cleanup
+}
 console.log("\n===============================================================");
 console.log(`TOTAL: ${passed + failed} | PASSED: ${passed} | FAILED: ${failed}`);
 if (failures.length > 0) {

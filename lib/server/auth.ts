@@ -59,6 +59,7 @@ function toSessionFromUserRow(user: UserRow, loginAt: string): AuthSession {
 export interface SignInResult {
   session: AuthSession;
   token: string;
+  refreshToken?: string;
 }
 
 /**
@@ -150,7 +151,11 @@ export async function signIn(email: string, password: string): Promise<SignInRes
           loginAt: new Date().toISOString(),
         };
 
-        return { session, token: data.session.access_token };
+        return {
+        session,
+        token: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+      };
       }
 
       if (!profile.active) {
@@ -193,7 +198,11 @@ export async function signIn(email: string, password: string): Promise<SignInRes
         loginAt: now,
       };
 
-      return { session, token: data.session.access_token };
+      return {
+        session,
+        token: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+      };
     } catch (err) {
       if (err instanceof AuthError) throw err;
       console.error("[auth] Supabase sign-in failed:", err);
@@ -273,6 +282,54 @@ export async function signIn(email: string, password: string): Promise<SignInRes
   });
 
   return { session: toSessionFromUserRow(user, now.toISOString()), token };
+}
+
+/**
+ * Refreshes an active Supabase Auth session using a stored refresh token so
+ * mobile guard sessions survive beyond the default 1-hour JWT lifetime.
+ */
+export async function refreshSessionToken(refreshToken: string): Promise<SignInResult | null> {
+  const cleanRefresh = refreshToken.trim();
+  if (!cleanRefresh || !isSupabaseConfigured()) return null;
+
+  try {
+    const sb = getSupabaseServerClient();
+    const { data, error } = await sb.auth.refreshSession({ refresh_token: cleanRefresh });
+    if (error || !data.user || !data.session) return null;
+
+    const admin = getSupabaseAdminClient();
+    const { data: profile, error: profErr } = await admin
+      .from("profiles")
+      .select("*")
+      .eq("id", data.user.id)
+      .single();
+
+    if (profErr || !profile || !profile.active) return null;
+
+    const now = new Date().toISOString();
+    await admin
+      .from("profiles")
+      .update({ last_login_at: now, updated_at: now })
+      .eq("id", data.user.id);
+
+    const session: AuthSession = {
+      userId: data.user.id,
+      email: profile.email || data.user.email || "",
+      name: profile.full_name || profile.email?.split("@")[0] || "User",
+      role: profile.role as Role,
+      refId: profile.ref_id ?? undefined,
+      gate: profile.gate ?? undefined,
+      loginAt: profile.last_login_at || now,
+    };
+
+    return {
+      session,
+      token: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

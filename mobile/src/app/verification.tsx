@@ -117,6 +117,7 @@ export default function VerificationScreen() {
   const isExpired = status === 'Expired';
   const isCheckedOut = status === 'Checked Out';
   const isRejected = status === 'Rejected';
+  const isUnauthorized = Boolean(result?.issues?.some((i) => i.code === 'unauthorized'));
   const hasAdvisory = Boolean(isApproved && (result?.issues?.length ?? 0) > 0 && result?.ok);
 
   return (
@@ -156,12 +157,10 @@ export default function VerificationScreen() {
               backgroundColor:
                 isInside
                   ? colors.blueSoft
-                  : hasAdvisory
+                  : isUnauthorized || hasAdvisory || isPending
                   ? colors.amberSoft
                   : result.ok
                   ? colors.greenSoft
-                  : isPending
-                  ? colors.amberSoft
                   : colors.redSoft,
             },
           ]}
@@ -169,6 +168,8 @@ export default function VerificationScreen() {
           <View style={styles.statusRow}>
             {isInside ? (
               <DoorOpen color={colors.blue} size={30} />
+            ) : isUnauthorized ? (
+              <ShieldAlert color={colors.amber} size={30} />
             ) : hasAdvisory ? (
               <BadgeCheck color={colors.amber} size={30} />
             ) : result.ok ? (
@@ -183,6 +184,8 @@ export default function VerificationScreen() {
                 label={
                   isInside
                     ? 'ALREADY CHECKED IN (INSIDE)'
+                    : isUnauthorized
+                    ? 'SESSION EXPIRED'
                     : hasAdvisory
                     ? 'APPROVED — ADVISORY CLEARANCE'
                     : isApproved && result.ok
@@ -198,7 +201,7 @@ export default function VerificationScreen() {
                     : 'INVALID PASS'
                 }
                 tone={
-                  isInside ? 'blue' : hasAdvisory ? 'amber' : result.ok ? 'green' : isPending ? 'amber' : 'red'
+                  isInside ? 'blue' : isUnauthorized || hasAdvisory || isPending ? 'amber' : result.ok ? 'green' : 'red'
                 }
               />
               <AppText
@@ -208,18 +211,18 @@ export default function VerificationScreen() {
                     color:
                       isInside
                         ? colors.blue
-                        : hasAdvisory
+                        : isUnauthorized || hasAdvisory || isPending
                         ? colors.amber
                         : result.ok
                         ? colors.green
-                        : isPending
-                        ? colors.amber
                         : colors.red,
                   },
                 ]}
               >
                 {isInside
                   ? 'Visitor Currently Inside Campus'
+                  : isUnauthorized
+                  ? 'Guard Sign-In Required'
                   : hasAdvisory
                   ? 'Eligible for Entry (Advisory Notice)'
                   : result.ok
@@ -396,6 +399,12 @@ export default function VerificationScreen() {
 
       {/* Navigation Buttons */}
       <View style={styles.bottomActions}>
+        {isUnauthorized ? (
+          <Button
+            label="Sign In Again"
+            onPress={() => router.replace('/')}
+          />
+        ) : null}
         <Button
           label="Scan Another QR Pass"
           icon={RotateCcw}

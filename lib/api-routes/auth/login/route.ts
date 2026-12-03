@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   try {
     await bootstrapWithSync();
     const input = parse(loginSchema, await readBody(request));
-    const { session, token } = await signIn(input.email, input.password);
+    const { session, token, refreshToken } = await signIn(input.email, input.password);
 
     if (input.expectedRole) {
       const allowed = session.role === input.expectedRole;
@@ -94,8 +94,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      data: { ...session, token },
+      data: { ...session, token, refreshToken },
       token,
+      refreshToken,
       state: buildSnapshot(session),
     });
   } catch (error) {

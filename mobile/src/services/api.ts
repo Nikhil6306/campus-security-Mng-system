@@ -35,6 +35,7 @@ export interface GuardSession {
   role: string;
   gate?: string;
   token?: string;
+  refreshToken?: string;
   refId?: string;
   loginAt?: string;
 }
@@ -247,6 +248,78 @@ function authHeaders(): Record<string, string> {
   return headers;
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * Refreshes an expired access token silently using the stored Supabase refreshToken.
+ * Clears stored session only when the server explicitly rejects the refresh token.
+ */
+export async function refreshGuardSession(): Promise<boolean> {
+  if (!currentSession?.refreshToken) return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = currentSession.refreshToken;
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE_URL}/api/auth/refresh`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        },
+        8000,
+      );
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        const nextToken = json.token || json.data?.token;
+        const nextRefresh = json.refreshToken || json.data?.refreshToken || refreshToken;
+        if (nextToken && currentSession) {
+          setGuardSession({
+            ...currentSession,
+            token: nextToken,
+            refreshToken: nextRefresh,
+          });
+          return true;
+        }
+      }
+      if (res.status === 401 || res.status === 403) {
+        setGuardSession(null);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+/**
+ * Executes a Bearer-authenticated request and transparently refreshes + retries once on HTTP 401.
+ */
+async function authorizedFetch(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 9000,
+): Promise<Response> {
+  const buildHeaders = () => ({
+    ...authHeaders(),
+    ...(options.headers as Record<string, string> | undefined),
+  });
+
+  let res = await fetchWithTimeout(url, { ...options, headers: buildHeaders() }, timeoutMs);
+  if (res.status === 401 && currentSession?.refreshToken) {
+    const refreshed = await refreshGuardSession();
+    if (refreshed) {
+      res = await fetchWithTimeout(url, { ...options, headers: buildHeaders() }, timeoutMs);
+    }
+  }
+  return res;
+}
+
 /**
  * Exposes Bearer authorization headers for authenticated media requests (e.g. visitor photos).
  */
@@ -291,6 +364,7 @@ export async function loginGuard(
         gate: sessionObj.gate || 'Main Gate',
         refId: sessionObj.refId,
         token: data.token || sessionObj.token || data.data?.token,
+        refreshToken: data.refreshToken || sessionObj.refreshToken || data.data?.refreshToken,
         loginAt: sessionObj.loginAt || new Date().toISOString(),
       };
       setGuardSession(session);
@@ -422,14 +496,14 @@ export async function verifyVisitorPass(input: { token?: string; bookingId?: str
     : { bookingId: input.bookingId?.trim() };
 
   try {
-    const res = await fetchWithTimeout(`${API_BASE_URL}/api/gate/verify`, {
+    const res = await authorizedFetch(`${API_BASE_URL}/api/gate/verify`, {
       method: 'POST',
-      headers: authHeaders(),
       body: JSON.stringify(payload),
     }, 9000);
 
     const json = await res.json().catch(() => ({}));
     if (res.status === 401) {
+      setGuardSession(null);
       return {
         ok: false,
         issues: [{ code: 'unauthorized', message: 'Your session expired. Please sign in again to verify passes.' }],
@@ -470,9 +544,8 @@ export async function verifyVisitorPass(input: { token?: string; bookingId?: str
  */
 export async function markVisitorIn(bookingId: string, gate = 'Main Gate', note?: string): Promise<MobileGateResult> {
   try {
-    const res = await fetchWithTimeout(`${API_BASE_URL}/api/gate/check-in`, {
+    const res = await authorizedFetch(`${API_BASE_URL}/api/gate/check-in`, {
       method: 'POST',
-      headers: authHeaders(),
       body: JSON.stringify({ bookingId, gate, note }),
     }, 9000);
 
@@ -517,9 +590,8 @@ export async function markVisitorIn(bookingId: string, gate = 'Main Gate', note?
  */
 export async function markVisitorOut(bookingId: string, gate = 'Main Gate', note?: string): Promise<MobileGateResult> {
   try {
-    const res = await fetchWithTimeout(`${API_BASE_URL}/api/gate/check-out`, {
+    const res = await authorizedFetch(`${API_BASE_URL}/api/gate/check-out`, {
       method: 'POST',
-      headers: authHeaders(),
       body: JSON.stringify({ bookingId, gate, note }),
     }, 9000);
 
@@ -568,16 +640,16 @@ export async function getGuardDashboardData(date?: string): Promise<GuardDashboa
   try {
     const q = date ? `?date=${encodeURIComponent(date)}` : '';
 
-    const dashRes = await fetchWithTimeout(`${API_BASE_URL}/api/guard-duty/dashboard${q}`, { headers: authHeaders() }, 9000);
+    const dashRes = await authorizedFetch(`${API_BASE_URL}/api/guard-duty/dashboard${q}`, {}, 9000);
     if (dashRes.status === 401) {
       setGuardSession(null);
       return null;
     }
 
     const [assignRes, incidentsRes, vehiclesRes, dbState] = await Promise.all([
-      fetchWithTimeout(`${API_BASE_URL}/api/guard-duty/assignments${q}`, { headers: authHeaders() }, 9000).catch(() => null),
-      fetchWithTimeout(`${API_BASE_URL}/api/incidents`, { headers: authHeaders() }, 9000).catch(() => null),
-      fetchWithTimeout(`${API_BASE_URL}/api/vehicles`, { headers: authHeaders() }, 9000).catch(() => null),
+      authorizedFetch(`${API_BASE_URL}/api/guard-duty/assignments${q}`, {}, 9000).catch(() => null),
+      authorizedFetch(`${API_BASE_URL}/api/incidents`, {}, 9000).catch(() => null),
+      authorizedFetch(`${API_BASE_URL}/api/vehicles`, {}, 9000).catch(() => null),
       getCampusSnapshot(true).catch(() => null),
     ]);
 
@@ -985,9 +1057,7 @@ export async function getCampusSnapshot(forceRefresh = false): Promise<any> {
 
   snapshotInFlight = (async () => {
     try {
-      const res = await fetchWithTimeout(`${API_BASE_URL}/api/state`, {
-        headers: authHeaders(),
-      }, 9000);
+      const res = await authorizedFetch(`${API_BASE_URL}/api/state`, {}, 9000);
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.ok && json.data?.state) {
         cachedSnapshot = { data: json.data.state, fetchedAt: Date.now() };

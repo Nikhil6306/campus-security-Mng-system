@@ -10,6 +10,7 @@ import * as route_6 from "@/lib/api-routes/admin/visitor-analytics/route";
 import * as route_7 from "@/lib/api-routes/auth/forgot-password/route";
 import * as route_8 from "@/lib/api-routes/auth/login/route";
 import * as route_9 from "@/lib/api-routes/auth/logout/route";
+import * as route_auth_refresh from "@/lib/api-routes/auth/refresh/route";
 import * as route_10 from "@/lib/api-routes/auth/resend-otp/route";
 import * as route_11 from "@/lib/api-routes/auth/reset-password/route";
 import * as route_12 from "@/lib/api-routes/auth/session/route";
@@ -106,6 +107,7 @@ const ROUTES: { segments: string[]; mod: RouteModule }[] = [
   { segments: ["auth","forgot-password"], mod: route_7 as unknown as RouteModule },
   { segments: ["auth","login"], mod: route_8 as unknown as RouteModule },
   { segments: ["auth","logout"], mod: route_9 as unknown as RouteModule },
+  { segments: ["auth","refresh"], mod: route_auth_refresh as unknown as RouteModule },
   { segments: ["auth","resend-otp"], mod: route_10 as unknown as RouteModule },
   { segments: ["auth","reset-password"], mod: route_11 as unknown as RouteModule },
   { segments: ["auth","session"], mod: route_12 as unknown as RouteModule },

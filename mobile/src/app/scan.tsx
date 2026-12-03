@@ -138,7 +138,7 @@ export default function ScanScreen() {
               setManualCode(text);
               if (error) setError('');
             }}
-            placeholder="e.g. DSVV-VIS-2026-000124"
+            placeholder="DSVV-VIS-2026-000124"
             placeholderTextColor={colors.muted}
             autoCapitalize="characters"
             style={styles.input}
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
   manualHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   manualTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
   inputRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  input: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, color: colors.ink, backgroundColor: colors.white, fontFamily: 'monospace' },
+  input: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 12, color: colors.ink, backgroundColor: colors.white, fontFamily: 'monospace' },
   verifyBtn: { backgroundColor: colors.blue, borderRadius: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' },
   verifyBtnText: { color: colors.white, fontSize: 13, fontWeight: '700' },
   demoCard: { gap: 10, padding: 14 },

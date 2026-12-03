@@ -242,15 +242,14 @@ export async function processSyncOutbox(): Promise<{ processed: number; succeede
           console.warn(`[supabase-db] Sync outbox paused: cloud unreachable (${errorMsg})`);
           break;
         } else {
-          // Non-network schema/constraint error
-          console.error(`[supabase-db] Sync outbox item ${item.id} encountered database error: ${errorMsg}`);
+          // Permanent non-network schema/constraint error (or leftover test record) — remove instead of retrying forever.
+          console.warn(
+            `[supabase-db] Dropped non-retryable sync_outbox item ${item.id}: ${errorMsg}`,
+          );
           try {
-            run(
-              "UPDATE sync_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?",
-              [errorMsg, new Date().toISOString(), item.id],
-            );
+            run("DELETE FROM sync_outbox WHERE id = ?", [item.id]);
           } catch {
-            // Ignore SQLite update failure
+            // Ignore SQLite delete failure
           }
         }
       }
