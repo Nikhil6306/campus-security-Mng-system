@@ -11,6 +11,6 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   return mutationRoute(ADMIN_ROLES, async (session) =>
-    saveSettings(parse(settingsSchema, await readBody(request)), session),
+    await saveSettings(parse(settingsSchema, await readBody(request)), session),
   );
 }

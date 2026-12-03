@@ -7,9 +7,10 @@ import { publish } from "../events";
 import { badRequest } from "../errors";
 import { readSettings, writeSettings } from "../repo";
 import { toMinutes } from "@/lib/settings";
+import { persistToSupabase } from "../supabase-db";
 
 /** Campus configuration. Only administrators may change it. */
-export function saveSettings(input: AppSettings, actor: AuthSession): AppSettings {
+export async function saveSettings(input: AppSettings, actor: AuthSession): Promise<AppSettings> {
   if (toMinutes(input.visitingHoursFrom) >= toMinutes(input.visitingHoursTo)) {
     throw badRequest("Visiting hours must end after they start.", {
       visitingHoursTo: "Choose a time after the opening hour.",
@@ -33,6 +34,17 @@ export function saveSettings(input: AppSettings, actor: AuthSession): AppSetting
     });
     return next;
   });
+
+  await persistToSupabase(
+    "campus_settings",
+    {
+      id: 1,
+      data: saved,
+      updated_at: new Date().toISOString(),
+    },
+    "upsert",
+    "id",
+  );
 
   publish("settings", "updated");
   return saved;
