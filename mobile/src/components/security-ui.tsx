@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import { ArrowLeft, ClipboardList, Home, QrCode, ScanLine, Shield, Siren, UserRound, UsersRound } from 'lucide-react-native';
 import { router, usePathname } from 'expo-router';
 import { memo, type ComponentProps, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const colors = {
@@ -125,18 +125,19 @@ export function Card({ children, style }: { children: ReactNode; style?: object 
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Button({ label, onPress, icon: Icon, variant = 'primary', disabled = false }: {
+export function Button({ label, onPress, icon: Icon, variant = 'primary', disabled = false, style }: {
   label: string;
   onPress: () => void;
   icon?: LucideIcon;
   variant?: 'primary' | 'secondary' | 'danger' | 'outline';
   disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
 }) {
   const buttonStyle = variant === 'danger' ? styles.buttonDanger : variant === 'secondary' ? styles.buttonSecondary : variant === 'outline' ? styles.buttonOutline : styles.buttonPrimary;
   const textStyle = variant === 'secondary' ? styles.buttonSecondaryText : variant === 'outline' ? styles.buttonOutlineText : styles.buttonText;
   const iconColor = variant === 'secondary' ? colors.blue : variant === 'outline' ? colors.ink : colors.white;
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.button, buttonStyle, pressed && styles.pressed, disabled && styles.disabled]}>
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.button, buttonStyle, style, pressed && styles.pressed, disabled && styles.disabled]}>
       {Icon ? <Icon size={18} color={iconColor} strokeWidth={2.2} /> : null}
       <AppText style={textStyle}>{label}</AppText>
     </Pressable>

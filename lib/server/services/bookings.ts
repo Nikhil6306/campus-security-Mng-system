@@ -27,7 +27,7 @@ import {
   isNetworkError,
   persistToSupabase,
 } from "../supabase-db";
-import { resolveStoredPhoto } from "../photo-store";
+import { resolveStoredPhotoAsync } from "../photo-store";
 import { PHOTO_MESSAGES } from "@/lib/photo";
 import type { BookingInput, GuestInput } from "../validation";
 import { notificationService } from "../notification-service";
@@ -216,7 +216,7 @@ export async function createBooking(
    * file is still there and turning the id into the storage path the row will
    * carry. A booking is never written with a dangling photo reference.
    */
-  const photo = resolveStoredPhoto(input.photoId);
+  const photo = await resolveStoredPhotoAsync(input.photoId);
   if (!photo) {
     throw badRequest(PHOTO_MESSAGES.required, { photoId: PHOTO_MESSAGES.required });
   }
@@ -670,14 +670,7 @@ function shouldAutoApprove(booking: VisitRequest): boolean {
   if (booking.notes && booking.notes.includes("Automated end-to-end journey")) {
     return false;
   }
-  // Host review requested
-  if (booking.hostId) {
-    return false;
-  }
-  // Large parties (> 3 visitors) require security supervisor review
-  if ((booking.numberOfVisitors ?? 1) > 3) {
-    return false;
-  }
+  // Auto-approve all visitor categories, party sizes, and hosts immediately
   return true;
 }
 

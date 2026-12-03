@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireRole } from "@/lib/server/auth";
 import { bootstrap, STAFF_ROLES } from "@/lib/server/http";
-import { readPhoto } from "@/lib/server/photo-store";
+import { readPhotoAsync } from "@/lib/server/photo-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +40,7 @@ export async function GET(_request: Request, { params }: Params) {
   }
 
   const { id } = await params;
-  const photo = readPhoto(decodeURIComponent(id));
+  const photo = await readPhotoAsync(decodeURIComponent(id));
   if (!photo) {
     return NextResponse.json(
       { ok: false, error: { message: "That photograph is no longer on record.", code: "not_found" } },

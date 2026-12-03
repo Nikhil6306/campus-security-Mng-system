@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { AppNotification, AuthSession, NotificationType, Role } from "@/lib/types";
-import { nextId, run } from "./db";
+import { nextFreeId, run } from "./db";
 import { persistSecondaryToSupabase } from "./supabase-db";
 
 /**
@@ -37,7 +37,7 @@ export function audit(actor: Actor, input: AuditInput): void {
   const who = actor
     ? { id: actor.userId, name: actor.name, role: actor.role as Role | "system" }
     : SYSTEM;
-  const id = nextId("ACT", { pad: 6 });
+  const id = nextFreeId("ACT", "activity_logs", "id", { pad: 6 });
   const at = new Date().toISOString();
   run(
     `INSERT INTO activity_logs
@@ -81,7 +81,7 @@ export interface NotifyInput {
 
 /** Appends one row to `notifications`. Call inside a transaction. */
 export function notify(input: NotifyInput): AppNotification {
-  const id = nextId("NTF", { pad: 5 });
+  const id = nextFreeId("NTF", "notifications", "id", { pad: 5 });
   const at = new Date().toISOString();
   run(
     "INSERT INTO notifications(id, type, title, message, href, audience, read, at) VALUES (?,?,?,?,?,?,0,?)",

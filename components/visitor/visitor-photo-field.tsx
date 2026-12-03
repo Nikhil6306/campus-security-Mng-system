@@ -19,6 +19,11 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { PHOTO_ACCEPT, PHOTO_HELPER, PHOTO_LABEL, PHOTO_MESSAGES } from "@/lib/photo";
 import { PhotoError, formatBytes, preparePhoto } from "@/lib/photo-capture";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  describeCameraError,
+} from "@/lib/camera-stream";
 
 /**
  * The visitor photograph field.
@@ -87,8 +92,10 @@ export function VisitorPhotoField({
   className,
 }: VisitorPhotoFieldProps) {
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const captureFileRef = React.useRef<HTMLInputElement>(null);
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
+  const activeAttemptRef = React.useRef(0);
 
   const preview = useBlobPreview(value?.blob);
   const [camera, setCamera] = React.useState<CameraState>("closed");
@@ -103,6 +110,7 @@ export function VisitorPhotoField({
   /* ------------------------------- Camera ------------------------------ */
 
   const stopCamera = React.useCallback(() => {
+    activeAttemptRef.current += 1;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -112,7 +120,17 @@ export function VisitorPhotoField({
   React.useEffect(() => () => stopCamera(), [stopCamera]);
 
   const startCamera = React.useCallback(async () => {
+    // Release any previous active tracks before requesting a fresh stream
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      // On mobile browsers over non-HTTPS or restricted webviews, fall back to native camera input
+      if (captureFileRef.current) {
+        captureFileRef.current.click();
+        return;
+      }
       setCamera("unsupported");
       setCameraMessage(
         "This browser cannot open a camera here — cameras need a secure (https) connection. Please upload a photo instead.",
@@ -120,44 +138,43 @@ export function VisitorPhotoField({
       return;
     }
 
+    const attemptId = ++activeAttemptRef.current;
     setCamera("starting");
     setCameraMessage(undefined);
     setLocalError(undefined);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        // The front camera is the one pointing at the person being photographed
-        // when they hold their own phone.
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 1280 } },
-        audio: false,
-      });
-      streamRef.current = stream;
-
-      const video = videoRef.current;
-      if (!video) {
+      const stream = await acquireCameraStream("user");
+      if (attemptId !== activeAttemptRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      video.srcObject = stream;
-      video.setAttribute("playsinline", "true");
-      await video.play();
-      setCamera("running");
-    } catch (failure) {
-      const name = (failure as { name?: string })?.name;
-      if (name === "NotAllowedError" || name === "SecurityError") {
-        setCamera("denied");
-        setCameraMessage(
-          "Camera permission was refused. Allow camera access in your browser, or use Upload Photo instead.",
-        );
-      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
-        setCamera("unsupported");
-        setCameraMessage(
-          "No camera was found on this device. Please upload a photo instead.",
-        );
-      } else {
-        setCamera("error");
-        setCameraMessage("The camera could not be started. Please upload a photo instead.");
+      streamRef.current = stream;
+
+      // Allow React to mount <video> if state transitioned synchronously
+      let video = videoRef.current;
+      for (let i = 0; i < 4 && !video; i += 1) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        video = videoRef.current;
       }
+      if (!video || attemptId !== activeAttemptRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (attemptId === activeAttemptRef.current) {
+          setCamera("error");
+          setCameraMessage("Camera preview could not initialize. Please upload a photo instead.");
+        }
+        return;
+      }
+
+      await attachStreamToVideo(video, stream);
+      if (attemptId === activeAttemptRef.current) {
+        setCamera("running");
+      }
+    } catch (failure) {
+      if (attemptId !== activeAttemptRef.current) return;
+      const described = describeCameraError(failure, "use Upload Photo instead.");
+      setCamera(described.kind);
+      setCameraMessage(described.message);
     }
   }, []);
 
@@ -388,6 +405,16 @@ export function VisitorPhotoField({
           ref={fileRef}
           type="file"
           accept={PHOTO_ACCEPT}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(event) => void onFile(event)}
+        />
+        <input
+          ref={captureFileRef}
+          type="file"
+          accept="image/*"
+          capture="user"
           className="sr-only"
           tabIndex={-1}
           aria-hidden

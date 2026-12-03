@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getSupabaseAdminClient, isSupabaseConfigured } from "@/lib/supabase";
-import { all, get, run, tx } from "./db";
+import { all, get, reconcileAllCounters, run, tx } from "./db";
 
 /**
  * Supabase database persistence & synchronization layer.
@@ -395,6 +395,189 @@ export async function findSupabaseVisitorByMobile(
   }
 }
 
+function unwrapPassToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    try {
+      const url = new URL(trimmed);
+      const queryParam = url.searchParams.get("token") || url.searchParams.get("id");
+      if (queryParam) return decodeURIComponent(queryParam);
+      const parts = url.pathname.split("/").filter(Boolean);
+      if (parts.length > 0) return decodeURIComponent(parts[parts.length - 1]);
+    } catch {
+      // Ignore URL parse error and fall back to raw string
+    }
+  }
+  return trimmed;
+}
+
+function upsertVisitorFromSupabaseRow(v: Record<string, any>): void {
+  run(
+    `INSERT INTO visitors(id, full_name, mobile, mobile_number, email, gender, id_type, id_number, aadhaar_number, photo_url, photo_path, organization, address, emergency_contact, whatsapp_country_code, whatsapp_number, visitor_type, total_visits, blacklisted, has_car, car_number, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET full_name = excluded.full_name, mobile = excluded.mobile, mobile_number = excluded.mobile_number,
+       email = excluded.email, gender = excluded.gender, id_type = excluded.id_type, id_number = excluded.id_number,
+       aadhaar_number = excluded.aadhaar_number, photo_url = excluded.photo_url, photo_path = excluded.photo_path,
+       organization = excluded.organization, address = excluded.address, emergency_contact = excluded.emergency_contact,
+       total_visits = excluded.total_visits, blacklisted = excluded.blacklisted, has_car = excluded.has_car,
+       car_number = excluded.car_number, updated_at = excluded.updated_at`,
+    [
+      v.id, v.full_name, v.mobile || v.mobile_number, v.mobile_number || v.mobile,
+      v.email || "", v.gender || "Prefer not to say", v.id_type || "Aadhaar Card",
+      v.id_number || v.aadhaar_number || "", v.aadhaar_number || v.id_number || "",
+      v.photo_url || v.photo_path || null, v.photo_path || v.photo_url || null,
+      v.organization || "", v.address || "", v.emergency_contact || "",
+      v.whatsapp_country_code || "+91", v.whatsapp_number || "",
+      v.visitor_type || "Guest", v.total_visits || 0, v.blacklisted ? 1 : 0,
+      v.has_car ? 1 : 0, v.car_number || null,
+      v.created_at || new Date().toISOString(), v.updated_at || new Date().toISOString(),
+    ],
+  );
+}
+
+function upsertVisitFromSupabaseRow(v: Record<string, any>): void {
+  try {
+    tx(() => {
+      run(
+        `INSERT INTO visit_requests(id, visitor_id, full_name, mobile, mobile_number, email, gender, organization, address, emergency_contact, whatsapp_country_code, whatsapp_number, visitor_type, id_type, id_number, aadhaar_number, photo_url, photo_path, purpose, purpose_detail, purpose_meta, host_id, host_name, department_id, department, visit_date, visit_time, expected_duration, expected_departure_time, number_of_visitors, vehicle_required, vehicle_type, vehicle_number, has_car, car_number, notes, special_requirements, status, source, pass_token, badge_number, decided_at, decided_by, rejection_reason, rescheduled_from, check_in_at, checked_in_by, check_out_at, checked_out_by, meeting_started_at, meeting_ended_at, gate, created_at, updated_at, idempotency_key, pass_expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET status = excluded.status, check_in_at = excluded.check_in_at,
+           checked_in_by = excluded.checked_in_by, check_out_at = excluded.check_out_at,
+           checked_out_by = excluded.checked_out_by, meeting_started_at = excluded.meeting_started_at,
+           meeting_ended_at = excluded.meeting_ended_at, decided_at = excluded.decided_at,
+           decided_by = excluded.decided_by, rejection_reason = excluded.rejection_reason,
+           pass_token = excluded.pass_token, badge_number = excluded.badge_number,
+           pass_expires_at = excluded.pass_expires_at,
+           expected_departure_time = excluded.expected_departure_time, vehicle_type = excluded.vehicle_type,
+           updated_at = excluded.updated_at`,
+        [
+          v.id, v.visitor_id, v.full_name, v.mobile || v.mobile_number, v.mobile_number || v.mobile,
+          v.email || "", v.gender || "Prefer not to say", v.organization || "", v.address || "",
+          v.emergency_contact || "", v.whatsapp_country_code || "+91", v.whatsapp_number || "",
+          v.visitor_type || "Guest", v.id_type || "Driving Licence", v.id_number || "",
+          "", v.photo_url || v.photo_path || null,
+          v.photo_path || v.photo_url || null, v.purpose || "Campus Visit", v.purpose_detail || null,
+          JSON.stringify(v.purpose_meta || {}), v.host_id || null, v.host_name || "",
+          v.department_id || null, v.department || "", v.visit_date, v.visit_time,
+          v.expected_duration || "30 minutes", v.expected_departure_time || null, v.number_of_visitors || 1, v.vehicle_required ? 1 : 0,
+          v.vehicle_type || null, v.vehicle_number || null, v.has_car ? 1 : 0, v.car_number || null, v.notes || null,
+          v.special_requirements || null, v.status || "Pending", v.source || "Visitor Portal",
+          v.pass_token || null, v.badge_number || null, v.decided_at || null, v.decided_by || null,
+          v.rejection_reason || null, v.rescheduled_from || null, v.check_in_at || null,
+          v.checked_in_by || null, v.check_out_at || null, v.checked_out_by || null,
+          v.meeting_started_at || null, v.meeting_ended_at || null, v.gate || null,
+          v.created_at || new Date().toISOString(), v.updated_at || new Date().toISOString(),
+          v.idempotency_key || null, v.pass_expires_at || null,
+        ],
+      );
+    });
+  } catch (syncErr: unknown) {
+    const msg = syncErr instanceof Error ? syncErr.message : String(syncErr);
+    if (/UNIQUE constraint failed/i.test(msg)) {
+      if (msg.includes("uniq_host_slot") || msg.includes("uniq_visitor_slot")) {
+        console.warn(
+          `[supabase-db] Sync skipped booking id=${v.id} date=${v.visit_date} ` +
+          `time=${v.visit_time} host=${v.host_id ?? "none"} — slot already held locally. ` +
+          `Review for duplicate data in Supabase.`,
+        );
+      } else if (msg.includes("visit_requests.id")) {
+        console.warn(`[supabase-db] Sync skipped booking id=${v.id} — PK conflict (unexpected).`);
+      } else {
+        console.warn(`[supabase-db] Sync skipped booking id=${v.id} — constraint: ${msg}`);
+      }
+    } else {
+      console.warn(`[supabase-db] Sync error for booking id=${v.id}:`, syncErr);
+    }
+  }
+}
+
+function upsertCheckLogFromSupabaseRow(c: Record<string, any>): void {
+  run(
+    `INSERT INTO check_logs(id, visit_request_id, visitor_id, visitor_name, direction, gate, guard_id, guard_name, note, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET note = excluded.note`,
+    [c.id, c.visit_request_id, c.visitor_id, c.visitor_name, c.direction, c.gate, c.guard_id || null, c.guard_name || "", c.note || null, c.at || new Date().toISOString()],
+  );
+}
+
+/**
+ * Pulls a single booking (plus its visitor and check logs) from Supabase into local SQLite
+ * so multi-instance deployments always verify and update against latest persisted state.
+ */
+export async function syncBookingFromSupabase(query: {
+  token?: string;
+  bookingId?: string;
+  mobile?: string;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+
+  try {
+    const admin = getSupabaseAdminClient();
+    let row: Record<string, any> | null = null;
+
+    if (query.token) {
+      const raw = unwrapPassToken(query.token);
+      if (raw) {
+        const { data: byToken } = await admin.from("visit_requests").select("*").eq("pass_token", raw).maybeSingle();
+        if (byToken) {
+          row = byToken;
+        } else {
+          const { data: byId } = await admin.from("visit_requests").select("*").eq("id", raw).maybeSingle();
+          if (byId) row = byId;
+        }
+      }
+    }
+
+    if (!row && query.bookingId) {
+      const { data: byId } = await admin.from("visit_requests").select("*").eq("id", query.bookingId.trim()).maybeSingle();
+      if (byId) row = byId;
+    }
+
+    if (!row && query.mobile) {
+      const digits = query.mobile.replace(/[\s-]/g, "");
+      if (digits) {
+        const { data: byMob } = await admin
+          .from("visit_requests")
+          .select("*")
+          .eq("mobile", digits)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (byMob) row = byMob;
+      }
+    }
+
+    if (!row) return false;
+
+    if (row.visitor_id) {
+      const { data: visitorRow } = await admin.from("visitors").select("*").eq("id", row.visitor_id).maybeSingle();
+      if (visitorRow) {
+        upsertVisitorFromSupabaseRow(visitorRow);
+      }
+    }
+
+    upsertVisitFromSupabaseRow(row);
+
+    const { data: checkLogs } = await admin
+      .from("check_logs")
+      .select("*")
+      .eq("visit_request_id", row.id)
+      .order("at", { ascending: false })
+      .limit(10);
+    if (checkLogs && checkLogs.length > 0) {
+      tx(() => {
+        for (const c of checkLogs) upsertCheckLogFromSupabaseRow(c);
+      });
+    }
+
+    reconcileAllCounters();
+    return true;
+  } catch (err) {
+    console.warn("[supabase-db] Single-booking Supabase sync failed:", err);
+    return false;
+  }
+}
+
 /**
  * Synchronizes data from Supabase PostgreSQL tables into the application cache.
  */
@@ -562,109 +745,41 @@ export async function syncFromSupabase(force = false): Promise<void> {
     }
 
     // 6. Visitors
-    const { data: visitors } = await admin.from("visitors").select("*");
+    const { data: visitors } = await admin
+      .from("visitors")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(1000);
     if (visitors && visitors.length > 0) {
       tx(() => {
         for (const v of visitors) {
-          run(
-            `INSERT INTO visitors(id, full_name, mobile, mobile_number, email, gender, id_type, id_number, aadhaar_number, photo_url, photo_path, organization, address, emergency_contact, whatsapp_country_code, whatsapp_number, visitor_type, total_visits, blacklisted, has_car, car_number, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET full_name = excluded.full_name, mobile = excluded.mobile, mobile_number = excluded.mobile_number,
-               email = excluded.email, gender = excluded.gender, id_type = excluded.id_type, id_number = excluded.id_number,
-               aadhaar_number = excluded.aadhaar_number, photo_url = excluded.photo_url, photo_path = excluded.photo_path,
-               organization = excluded.organization, address = excluded.address, emergency_contact = excluded.emergency_contact,
-               total_visits = excluded.total_visits, blacklisted = excluded.blacklisted, has_car = excluded.has_car,
-               car_number = excluded.car_number, updated_at = excluded.updated_at`,
-            [v.id, v.full_name, v.mobile || v.mobile_number, v.mobile_number || v.mobile, v.email || "", v.gender || "Prefer not to say", v.id_type || "Aadhaar Card", v.id_number || v.aadhaar_number || "", v.aadhaar_number || v.id_number || "", v.photo_url || v.photo_path || null, v.photo_path || v.photo_url || null, v.organization || "", v.address || "", v.emergency_contact || "", v.whatsapp_country_code || "+91", v.whatsapp_number || "", v.visitor_type || "Guest", v.total_visits || 0, v.blacklisted ? 1 : 0, v.has_car ? 1 : 0, v.car_number || null, v.created_at || new Date().toISOString(), v.updated_at || new Date().toISOString()],
-          );
+          upsertVisitorFromSupabaseRow(v);
         }
       });
     }
 
     // 7. Visit requests
-    //
-    // Each record is upserted individually so that one UNIQUE constraint hit
-    // (e.g. two Supabase rows with the same host/date/time) does not abort the
-    // entire batch.  The ON CONFLICT(id) clause handles repeated sync of the
-    // same row; the per-record try/catch handles partial-index collisions.
-    const { data: visits } = await admin.from("visit_requests").select("*");
+    const { data: visits } = await admin
+      .from("visit_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(1000);
     if (visits && visits.length > 0) {
       for (const v of visits) {
-        try {
-          tx(() => {
-            run(
-              `INSERT INTO visit_requests(id, visitor_id, full_name, mobile, mobile_number, email, gender, organization, address, emergency_contact, whatsapp_country_code, whatsapp_number, visitor_type, id_type, id_number, aadhaar_number, photo_url, photo_path, purpose, purpose_detail, purpose_meta, host_id, host_name, department_id, department, visit_date, visit_time, expected_duration, expected_departure_time, number_of_visitors, vehicle_required, vehicle_type, vehicle_number, has_car, car_number, notes, special_requirements, status, source, pass_token, badge_number, decided_at, decided_by, rejection_reason, rescheduled_from, check_in_at, checked_in_by, check_out_at, checked_out_by, meeting_started_at, meeting_ended_at, gate, created_at, updated_at, idempotency_key, pass_expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(id) DO UPDATE SET status = excluded.status, check_in_at = excluded.check_in_at,
-                 checked_in_by = excluded.checked_in_by, check_out_at = excluded.check_out_at,
-                 checked_out_by = excluded.checked_out_by, meeting_started_at = excluded.meeting_started_at,
-                 meeting_ended_at = excluded.meeting_ended_at, decided_at = excluded.decided_at,
-                 decided_by = excluded.decided_by, rejection_reason = excluded.rejection_reason,
-                 pass_token = excluded.pass_token, badge_number = excluded.badge_number,
-                 expected_departure_time = excluded.expected_departure_time, vehicle_type = excluded.vehicle_type,
-                 updated_at = excluded.updated_at`,
-              [
-                v.id, v.visitor_id, v.full_name, v.mobile || v.mobile_number, v.mobile_number || v.mobile,
-                v.email || "", v.gender || "Prefer not to say", v.organization || "", v.address || "",
-                v.emergency_contact || "", v.whatsapp_country_code || "+91", v.whatsapp_number || "",
-                v.visitor_type || "Guest", v.id_type || "Driving Licence", v.id_number || "",
-                "", v.photo_url || v.photo_path || null,
-                v.photo_path || v.photo_url || null, v.purpose || "Campus Visit", v.purpose_detail || null,
-                JSON.stringify(v.purpose_meta || {}), v.host_id || null, v.host_name || "",
-                v.department_id || null, v.department || "", v.visit_date, v.visit_time,
-                v.expected_duration || "30 minutes", v.expected_departure_time || null, v.number_of_visitors || 1, v.vehicle_required ? 1 : 0,
-                v.vehicle_type || null, v.vehicle_number || null, v.has_car ? 1 : 0, v.car_number || null, v.notes || null,
-                v.special_requirements || null, v.status || "Pending", v.source || "Visitor Portal",
-                v.pass_token || null, v.badge_number || null, v.decided_at || null, v.decided_by || null,
-                v.rejection_reason || null, v.rescheduled_from || null, v.check_in_at || null,
-                v.checked_in_by || null, v.check_out_at || null, v.checked_out_by || null,
-                v.meeting_started_at || null, v.meeting_ended_at || null, v.gate || null,
-                v.created_at || new Date().toISOString(), v.updated_at || new Date().toISOString(),
-                v.idempotency_key || null, v.pass_expires_at || null,
-              ],
-            );
-          });
-        } catch (syncErr: unknown) {
-          const msg = syncErr instanceof Error ? syncErr.message : String(syncErr);
-          // A UNIQUE constraint on the partial slot index means this Supabase
-          // record's (host_id, visit_date, visit_time) slot is already held by
-          // a different local booking.  Log the booking IDs for manual review
-          // (no visitor name, mobile or Aadhaar here) and continue.
-          if (/UNIQUE constraint failed/i.test(msg)) {
-            if (msg.includes("uniq_host_slot") || msg.includes("uniq_visitor_slot")) {
-              console.warn(
-                `[supabase-db] Sync skipped booking id=${v.id} date=${v.visit_date} ` +
-                `time=${v.visit_time} host=${v.host_id ?? "none"} — slot already held locally. ` +
-                `Review for duplicate data in Supabase.`,
-              );
-            } else if (msg.includes("visit_requests.id")) {
-              // The ON CONFLICT(id) upsert itself should never reach here, but
-              // guard against it so the log message is still actionable.
-              console.warn(`[supabase-db] Sync skipped booking id=${v.id} — PK conflict (unexpected).`);
-            } else {
-              console.warn(`[supabase-db] Sync skipped booking id=${v.id} — constraint: ${msg}`);
-            }
-          } else {
-            // Non-constraint errors (disk, schema mismatch, …) are re-thrown so
-            // the outer catch still surfaces them without losing context.
-            console.warn(`[supabase-db] Sync error for booking id=${v.id}:`, syncErr);
-          }
-        }
+        upsertVisitFromSupabaseRow(v);
       }
     }
 
-
     // 8. Check logs
-    const { data: checkLogs } = await admin.from("check_logs").select("*");
+    const { data: checkLogs } = await admin
+      .from("check_logs")
+      .select("*")
+      .order("at", { ascending: false })
+      .limit(500);
     if (checkLogs && checkLogs.length > 0) {
       tx(() => {
         for (const c of checkLogs) {
-          run(
-            `INSERT INTO check_logs(id, visit_request_id, visitor_id, visitor_name, direction, gate, guard_id, guard_name, note, at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET note = excluded.note`,
-            [c.id, c.visit_request_id, c.visitor_id, c.visitor_name, c.direction, c.gate, c.guard_id || null, c.guard_name || "", c.note || null, c.at || new Date().toISOString()],
-          );
+          upsertCheckLogFromSupabaseRow(c);
         }
       });
     }
@@ -715,7 +830,11 @@ export async function syncFromSupabase(force = false): Promise<void> {
     }
 
     // 12. Notifications
-    const { data: notifications } = await admin.from("notifications").select("*").limit(200);
+    const { data: notifications } = await admin
+      .from("notifications")
+      .select("*")
+      .order("at", { ascending: false })
+      .limit(200);
     if (notifications && notifications.length > 0) {
       tx(() => {
         for (const n of notifications) {
@@ -730,7 +849,11 @@ export async function syncFromSupabase(force = false): Promise<void> {
     }
 
     // 13. Activity logs
-    const { data: activity } = await admin.from("activity_logs").select("*").limit(200);
+    const { data: activity } = await admin
+      .from("activity_logs")
+      .select("*")
+      .order("at", { ascending: false })
+      .limit(200);
     if (activity && activity.length > 0) {
       tx(() => {
         for (const a of activity) {
@@ -753,6 +876,8 @@ export async function syncFromSupabase(force = false): Promise<void> {
         [JSON.stringify(settingsRow.data), settingsRow.updated_at || new Date().toISOString()],
       );
     }
+
+    reconcileAllCounters();
   } catch (error) {
     console.warn("[supabase-db] Sync from Supabase failed:", error);
   }

@@ -6,6 +6,8 @@ import type { AuthSession, Role } from "@/lib/types";
 import { all, get, run, tx } from "./db";
 import { randomToken, verifyPassword, hashPassword } from "./password";
 import { getAppOrigin } from "./app-origin";
+import { logSecurityEvent } from "./services/security-audit";
+import { sendNotificationEmail } from "@/lib/email/email-service";
 import { getSupabaseAdminClient, getSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase";
 
 /**
@@ -382,6 +384,9 @@ export async function resetPassword(
   newPassword: string,
 ): Promise<{ ok: boolean; message: string }> {
   let updated = false;
+  let resolvedUserId: string | undefined;
+  let resolvedEmail: string | undefined;
+  let resolvedName: string | undefined;
 
   if (isSupabaseConfigured()) {
     try {
@@ -391,14 +396,19 @@ export async function resetPassword(
         const admin = getSupabaseAdminClient();
         const { data: prof } = await admin
           .from("profiles")
-          .select("id, active")
+          .select("id, full_name, active")
           .ilike("email", rec.email)
           .maybeSingle();
         if (prof?.id && prof.active) {
           const { error: adminUpdateErr } = await admin.auth.admin.updateUserById(prof.id, {
             password: newPassword,
           });
-          if (!adminUpdateErr) updated = true;
+          if (!adminUpdateErr) {
+            updated = true;
+            resolvedUserId = prof.id;
+            resolvedEmail = rec.email;
+            resolvedName = prof.full_name || undefined;
+          }
         }
       } else {
         const sb = getSupabaseServerClient(token);
@@ -406,6 +416,11 @@ export async function resetPassword(
 
         if (!error) {
           updated = true;
+          const { data: { user } } = await sb.auth.getUser(token);
+          if (user) {
+            resolvedUserId = user.id;
+            resolvedEmail = user.email ?? undefined;
+          }
         } else {
           // If token might be an admin/recovery session, try getting user and updating
           const admin = getSupabaseAdminClient();
@@ -414,7 +429,11 @@ export async function resetPassword(
             const { error: adminUpdateErr } = await admin.auth.admin.updateUserById(user.id, {
               password: newPassword,
             });
-            if (!adminUpdateErr) updated = true;
+            if (!adminUpdateErr) {
+              updated = true;
+              resolvedUserId = user.id;
+              resolvedEmail = user.email ?? undefined;
+            }
           }
         }
       }
@@ -435,6 +454,10 @@ export async function resetPassword(
       throw new AuthError("Session expired or invalid reset link. Please request a new one.", 401);
     }
 
+    const userRow = get<{ email: string; name: string }>(
+      "SELECT email, name FROM app_users WHERE id = ?",
+      [sessionRow.user_id],
+    );
     const { hash, salt } = hashPassword(newPassword);
     const now = new Date().toISOString();
     tx(() => {
@@ -446,10 +469,30 @@ export async function resetPassword(
       run("DELETE FROM sessions WHERE user_id = ?", [sessionRow.user_id]);
     });
     updated = true;
+    resolvedUserId = resolvedUserId ?? sessionRow.user_id;
+    resolvedEmail = resolvedEmail ?? userRow?.email;
+    resolvedName = resolvedName ?? userRow?.name;
   }
 
   if (!updated) {
     throw new AuthError("Session expired or invalid reset link. Please request a new one.", 401);
+  }
+
+  void logSecurityEvent({
+    userId: resolvedUserId ?? null,
+    eventType: "password_reset_completed",
+    description: `Password reset completed${resolvedEmail ? ` for ${resolvedEmail}` : ""}.`,
+  });
+
+  if (resolvedEmail) {
+    void sendNotificationEmail({
+      toEmail: resolvedEmail,
+      toName: resolvedName || resolvedEmail,
+      eventType: "Password Reset Completed",
+      eventDescription: "Your DSVV Campus Security account password was reset successfully.",
+      userId: resolvedUserId,
+      subject: "DSVV Campus Security — Password Reset Successful",
+    });
   }
 
   return { ok: true, message: "Password updated successfully." };

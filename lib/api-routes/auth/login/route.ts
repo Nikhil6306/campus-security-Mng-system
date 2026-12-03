@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 
 import { AuthError, SESSION_COOKIE, signIn } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
-import { bootstrap, isSecureRequest, readBody } from "@/lib/server/http";
+import { bootstrapWithSync, isSecureRequest, readBody } from "@/lib/server/http";
 import { buildSnapshot } from "@/lib/server/services/snapshot";
 import { logSecurityEvent } from "@/lib/server/services/security-audit";
 import { sendNotificationEmail } from "@/lib/email/email-service";
@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(request: Request) {
   try {
-    bootstrap();
+    await bootstrapWithSync();
     const input = parse(loginSchema, await readBody(request));
     const { session, token } = await signIn(input.email, input.password);
 

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
-import { bootstrap, publicRoute, readBody } from "@/lib/server/http";
+import { bootstrapWithSync, publicRoute, readBody } from "@/lib/server/http";
 import { notFound } from "@/lib/server/errors";
 import { clientKey, rateLimit } from "@/lib/server/rate-limit";
 import { findVisit, listCheckLogs } from "@/lib/server/repo";
 import { publicBookingView } from "@/lib/server/services/snapshot";
+import { syncBookingFromSupabase } from "@/lib/server/supabase-db";
 import { lookupSchema, parse } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
@@ -19,7 +20,7 @@ export const dynamic = "force-dynamic";
  * would itself be a disclosure — and attempts are rate limited.
  */
 export async function POST(request: Request) {
-  bootstrap();
+  await bootstrapWithSync();
   const limit = rateLimit(clientKey(request, "status"), 12, 10 * 60_000);
   if (!limit.allowed) {
     return NextResponse.json(
@@ -36,6 +37,7 @@ export async function POST(request: Request) {
 
   return publicRoute(async () => {
     const input = parse(lookupSchema, await readBody(request));
+    await syncBookingFromSupabase({ bookingId: input.bookingId });
     const booking = findVisit(input.bookingId);
     const miss = notFound("We could not find a booking with that reference and mobile number.");
     if (!booking) throw miss;

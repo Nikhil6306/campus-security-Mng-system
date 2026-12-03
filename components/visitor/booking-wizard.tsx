@@ -156,6 +156,34 @@ export function BookingWizard() {
 
   const idempotencyKeyRef = React.useRef(newIdempotencyKey());
 
+  // If a newly created booking is still Pending, poll every 2s so the QR pass appears automatically within 5s
+  React.useEffect(() => {
+    if (stage !== "success" || !created || created.status !== "Pending") return;
+    let active = true;
+    const mobile = created.mobileNumber || created.mobile || form.mobileNumber;
+    const poll = async () => {
+      try {
+        const res = await fetch(
+          `/api/public/status?bookingId=${encodeURIComponent(created.id)}&mobile=${encodeURIComponent(mobile)}`,
+        );
+        const json = await res.json().catch(() => ({}));
+        if (active && res.ok && json.ok && json.data?.status === "Approved") {
+          setCreated((prev) => (prev ? { ...prev, ...json.data, status: "Approved" } : prev));
+          toast.success("QR Pass approved automatically!");
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    const t1 = setTimeout(() => void poll(), 1500);
+    const t2 = setTimeout(() => void poll(), 3500);
+    return () => {
+      active = false;
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [stage, created, form.mobileNumber]);
+
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     if (errors[key]) {

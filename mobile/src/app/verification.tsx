@@ -21,6 +21,7 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-nat
 import { AppText, Button, Card, colors, ConfirmDialog, Notice, Page, Pill } from '@/components/security-ui';
 import {
   API_BASE_URL,
+  getAuthHeaders,
   markVisitorIn,
   markVisitorOut,
   type MobileVerificationResult,
@@ -247,6 +248,7 @@ export default function VerificationScreen() {
                   uri: booking.photoUrl.startsWith('http')
                     ? booking.photoUrl
                     : `${API_BASE_URL}/api/visitor-photo/${booking.photoUrl.replace(/^visitor-photos\//, '').replace(/\.[a-z]+$/, '')}`,
+                  headers: getAuthHeaders(),
                 }}
                 style={styles.photo}
                 alt={booking.fullName}

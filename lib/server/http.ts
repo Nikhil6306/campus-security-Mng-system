@@ -27,21 +27,38 @@ export interface ApiEnvelope<T = unknown> {
   error?: { message: string; code: string; details?: Record<string, string> };
 }
 
+let initialSyncPromise: Promise<void> | null = null;
+
 /** Opens the database and seeds it on the very first request of a process. */
 export function bootstrap(): void {
   getDb();
   if (!hasSeededThisProcess()) {
     seedIfEmpty();
     markSeeded();
-    void syncFromSupabase(true).catch((err: unknown) => console.warn("[http] Supabase sync deferred:", err));
+    initialSyncPromise = syncFromSupabase(true).catch((err: unknown) => {
+      console.warn("[http] Supabase sync deferred:", err);
+    });
   }
+}
+
+/**
+ * Ensures initial Supabase sync has settled (up to `timeoutMs`) before reading
+ * from local SQLite cache on cold serverless instances.
+ */
+export async function bootstrapWithSync(timeoutMs = 3500): Promise<void> {
+  bootstrap();
+  if (!initialSyncPromise) return;
+  await Promise.race([
+    initialSyncPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
 }
 
 export function ok<T>(data: T, init?: ResponseInit): NextResponse {
   return NextResponse.json<ApiEnvelope<T>>({ ok: true, data }, init);
 }
 
-function fail(error: AppError | AuthError): NextResponse {
+export function fail(error: AppError | AuthError): NextResponse {
   const status = error.status;
   const code = error instanceof AppError ? error.code : status === 403 ? "forbidden" : "unauthorized";
   const details = error instanceof AppError ? error.details : undefined;
@@ -51,7 +68,7 @@ function fail(error: AppError | AuthError): NextResponse {
   );
 }
 
-function toApiError(error: unknown): AppError | AuthError {
+export function toApiError(error: unknown): AppError | AuthError {
   if (error instanceof AppError || error instanceof AuthError) return error;
 
   const translated = translateDbError(error);
@@ -75,7 +92,7 @@ function toApiError(error: unknown): AppError | AuthError {
 /** A route that does not require a signed-in caller. */
 export async function publicRoute<T>(handler: () => Promise<T> | T): Promise<NextResponse> {
   try {
-    bootstrap();
+    await bootstrapWithSync();
     return ok(await handler());
   } catch (error) {
     return fail(toApiError(error));
@@ -91,7 +108,7 @@ export async function authedRoute<T>(
   handler: (session: AuthSession) => Promise<T> | T,
 ): Promise<NextResponse> {
   try {
-    bootstrap();
+    await bootstrapWithSync();
     const session = await requireRole(...roles);
     return ok(await handler(session));
   } catch (error) {
@@ -108,7 +125,7 @@ export async function mutationRoute<T>(
   handler: (session: AuthSession) => Promise<T> | T,
 ): Promise<NextResponse> {
   try {
-    bootstrap();
+    await bootstrapWithSync();
     const session = await requireRole(...roles);
     const data = await handler(session);
     return NextResponse.json<ApiEnvelope<T>>({

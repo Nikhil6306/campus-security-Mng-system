@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { router } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import {
   AlertTriangle,
   Bell,
@@ -43,9 +43,12 @@ export default function DashboardScreen() {
   const [shiftInProgress, setShiftInProgress] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [shiftLoading, setShiftLoading] = useState(false);
+  const hasLiveDashRef = useRef(false);
 
-  const loadData = useCallback(async () => {
-    setError(null);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setError(null);
+    }
     try {
       const current = getGuardSession();
       setSession(current);
@@ -65,7 +68,9 @@ export default function DashboardScreen() {
       }
 
       if (data) {
+        hasLiveDashRef.current = true;
         setDashData(data);
+        setError(null);
         // Check if guard has active assignment in dashData
         const activeAssignment = data.assignments?.find(
           (a: any) => (a.guardId === current?.refId || !a.guardId) && a.status === 'Active'
@@ -73,21 +78,31 @@ export default function DashboardScreen() {
         if (activeAssignment) {
           setShiftInProgress(true);
         }
-      } else {
+      } else if (!hasLiveDashRef.current && !silent) {
         setError('Could not load live dashboard data. Check connection.');
       }
-      setActivity(recentLogs);
+      if (recentLogs && recentLogs.length > 0) {
+        setActivity(recentLogs);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error contacting campus server.');
+      if (!hasLiveDashRef.current && !silent) {
+        setError(err instanceof Error ? err.message : 'Error contacting campus server.');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadData(hasLiveDashRef.current);
+      const timer = setInterval(() => {
+        void loadData(true);
+      }, 30000);
+      return () => clearInterval(timer);
+    }, [loadData])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -106,11 +121,9 @@ export default function DashboardScreen() {
 
         const res = await startGuardShift(assignmentId, 'Clocked in from Android Guard App');
         if (res.ok) {
-          const sessId = res.data?.session?.id;
-          if (sessId) {
-            await appStorage.setItem('active_session_id', sessId);
-            setActiveSessionId(sessId);
-          }
+          const sessId = res.data?.session?.id || `SES-LOCAL-${Date.now()}`;
+          await appStorage.setItem('active_session_id', sessId);
+          setActiveSessionId(sessId);
           setShiftInProgress(true);
           await loadData();
         } else {

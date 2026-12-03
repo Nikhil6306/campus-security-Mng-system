@@ -6,6 +6,11 @@ import { Camera, CameraOff, Keyboard, Loader2, ScanLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  describeCameraError,
+} from "@/lib/camera-stream";
 
 /**
  * Camera QR scanner.
@@ -59,6 +64,10 @@ export function QrScanner({
   }, []);
 
   const start = React.useCallback(async () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setState("unsupported");
       setMessage(
@@ -71,23 +80,7 @@ export function QrScanner({
     setMessage(undefined);
 
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "environment" },
-          audio: false,
-        });
-      } catch (err) {
-        // Fall back to default video if the environment constraint fails or is overconstrained
-        if ((err as { name?: string })?.name === "OverconstrainedError") {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: true,
-            audio: false,
-          });
-        } else {
-          throw err;
-        }
-      }
+      const stream = await acquireCameraStream("environment");
       streamRef.current = stream;
 
       const video = videoRef.current;
@@ -95,9 +88,7 @@ export function QrScanner({
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      video.srcObject = stream;
-      video.setAttribute("playsinline", "true");
-      await video.play();
+      await attachStreamToVideo(video, stream);
       setState("running");
 
       if (!canvasRef.current) canvasRef.current = document.createElement("canvas");
@@ -137,17 +128,9 @@ export function QrScanner({
 
       frameRef.current = requestAnimationFrame(tick);
     } catch (error) {
-      const name = (error as { name?: string })?.name;
-      if (name === "NotAllowedError" || name === "SecurityError") {
-        setState("denied");
-        setMessage("Camera permission was refused. Allow it in the browser, or type the booking ID.");
-      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
-        setState("unsupported");
-        setMessage("No camera was found on this device. Use the booking ID lookup instead.");
-      } else {
-        setState("error");
-        setMessage("The camera could not be started. Use the booking ID lookup instead.");
-      }
+      const described = describeCameraError(error, "use the booking ID lookup instead.");
+      setState(described.kind);
+      setMessage(described.message);
     }
   }, [onDetected]);
 

@@ -448,6 +448,85 @@ export function nextId(
   return withYear ? `${prefix}-${year}-${serial}` : `${prefix}-${serial}`;
 }
 
+/**
+ * Allocates an identifier for `table`.`column` guaranteed not to collide with
+ * rows synced from Supabase whose counters might lag behind the table maximum.
+ */
+export function nextFreeId(
+  prefix: string,
+  table: string,
+  column = "id",
+  opts: { withYear?: boolean; pad?: number; template?: (serial: string) => string } = {},
+): string {
+  for (let i = 0; i < 200; i += 1) {
+    const candidate = nextId(prefix, opts);
+    const hit = get<{ c: number }>(`SELECT 1 AS c FROM ${table} WHERE ${column} = ? LIMIT 1`, [
+      candidate,
+    ]);
+    if (!hit) return candidate;
+  }
+  const { withYear = false } = opts;
+  const year = new Date().getFullYear();
+  const suffix = `${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+  return withYear ? `${prefix}-${year}-${suffix}` : `${prefix}-${suffix}`;
+}
+
+/**
+ * Synchronizes the SQLite `counters` table with the maximum trailing serial
+ * already stored in each table (critical after cold-start Supabase syncs).
+ */
+export function reconcileAllCounters(): void {
+  const year = new Date().getFullYear();
+  const specs: Array<{ key: string; table: string; column: string; pattern: RegExp }> = [
+    { key: "ACT", table: "activity_logs", column: "id", pattern: /^ACT-(\d+)$/i },
+    { key: "NTF", table: "notifications", column: "id", pattern: /^NTF-(\d+)$/i },
+    { key: "CHK", table: "check_logs", column: "id", pattern: /^CHK-(\d+)$/i },
+    { key: "VEH", table: "vehicles", column: "id", pattern: /^VEH-(\d+)$/i },
+    { key: "INC", table: "incidents", column: "id", pattern: /^INC-(\d+)$/i },
+    { key: "EMG", table: "emergencies", column: "id", pattern: /^EMG-(\d+)$/i },
+    { key: "VSTR", table: "visitors", column: "id", pattern: /^VSTR-(\d+)$/i },
+    { key: "GRD", table: "security_guards", column: "id", pattern: /^GRD-(\d+)$/i },
+    { key: "ASG", table: "guard_shift_assignments", column: "id", pattern: /^ASG-(\d+)$/i },
+    { key: "SESS", table: "guard_shift_sessions", column: "id", pattern: /^SESS-(\d+)$/i },
+    { key: "HND", table: "shift_handovers", column: "id", pattern: /^HND-(\d+)$/i },
+    { key: "OUT", table: "outings", column: "id", pattern: /^OUT-(\d+)$/i },
+    {
+      key: `DSVV-VIS-${year}`,
+      table: "visit_requests",
+      column: "id",
+      pattern: new RegExp(`^DSVV-VIS-${year}-(\\d+)$`, "i"),
+    },
+    { key: "B", table: "visit_requests", column: "badge_number", pattern: /^B-(\d+)$/i },
+  ];
+
+  const db = getDb();
+  const upsert = db.prepare(
+    "INSERT INTO counters(key, value) VALUES (?, ?) " +
+      "ON CONFLICT(key) DO UPDATE SET value = MAX(counters.value, excluded.value)",
+  );
+
+  tx(() => {
+    for (const spec of specs) {
+      try {
+        const rows = all<{ val: string | null }>(
+          `SELECT ${spec.column} AS val FROM ${spec.table} WHERE ${spec.column} IS NOT NULL`,
+        );
+        let maxVal = 0;
+        for (const row of rows) {
+          const m = spec.pattern.exec(String(row.val ?? ""));
+          if (m) {
+            const n = Number.parseInt(m[1], 10);
+            if (Number.isFinite(n) && n > maxVal) maxVal = n;
+          }
+        }
+        if (maxVal > 0) upsert.run(spec.key, maxVal);
+      } catch {
+        // Ignore if table not yet populated
+      }
+    }
+  });
+}
+
 /** Booking reference, e.g. `DSVV-VIS-2026-000124`. */
 export function nextBookingRef(): string {
   return nextId("DSVV-VIS", { withYear: true, pad: 6 });

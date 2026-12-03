@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { bootstrap, publicRoute } from "@/lib/server/http";
 import { badRequest } from "@/lib/server/errors";
 import { clientKey, rateLimit } from "@/lib/server/rate-limit";
-import { savePhoto } from "@/lib/server/photo-store";
+import { savePhotoAsync } from "@/lib/server/photo-store";
 import { MAX_PHOTO_BYTES, PHOTO_MESSAGES } from "@/lib/photo";
 
 export const runtime = "nodejs";
@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     if (!file) throw badRequest(PHOTO_MESSAGES.required, { photoId: PHOTO_MESSAGES.required });
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const stored = savePhoto(buffer, (file as File).type);
+    const stored = await savePhotoAsync(buffer, (file as File).type);
 
     // Only the id travels back. The storage path stays server-side, and the
     // photograph itself is readable only through the staff route.

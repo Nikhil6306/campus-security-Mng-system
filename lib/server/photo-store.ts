@@ -155,6 +155,63 @@ export function savePhoto(buffer: Buffer, declaredType?: string): StoredPhoto {
   return { id, path, contentType, bytes: buffer.length };
 }
 
+async function uploadPhotoToSupabase(id: string, extension: string, buffer: Buffer, contentType: AllowedPhotoType): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const admin = getSupabaseAdminClient();
+    const { error: primaryErr } = await admin.storage
+      .from("visitor-photos")
+      .upload(`${id}.${extension}`, buffer, { contentType, upsert: true });
+    if (!primaryErr) return;
+
+    const { error: fallbackErr } = await admin.storage
+      .from("campus-security")
+      .upload(`visitor-photos/${id}.${extension}`, buffer, { contentType, upsert: true });
+    if (fallbackErr) {
+      console.warn("[photo-store] Supabase storage upload failed:", fallbackErr.message);
+    }
+  } catch (err) {
+    console.warn("[photo-store] Supabase storage upload failed:", err);
+  }
+}
+
+async function downloadPhotoFromSupabase(id: string): Promise<(PhotoPayload & { extension: string }) | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const admin = getSupabaseAdminClient();
+    for (const [contentType, extension] of Object.entries(PHOTO_EXTENSIONS) as [
+      AllowedPhotoType,
+      string,
+    ][]) {
+      const { data: primaryData } = await admin.storage.from("visitor-photos").download(`${id}.${extension}`);
+      const blob = primaryData ?? (await admin.storage.from("campus-security").download(`visitor-photos/${id}.${extension}`)).data;
+      if (blob) {
+        const buffer = Buffer.from(await blob.arrayBuffer());
+        const absolute = resolve(ROOT, `${id}.${extension}`);
+        try {
+          guardInsideRoot(absolute);
+          mkdirSync(dirname(absolute), { recursive: true });
+          writeFileSync(absolute, buffer, { mode: 0o600 });
+        } catch {
+          // Non-fatal if local cache write fails
+        }
+        return { body: buffer, contentType, bytes: buffer.length, extension };
+      }
+    }
+  } catch (err) {
+    console.warn("[photo-store] Supabase storage download failed:", err);
+  }
+  return null;
+}
+
+/** Validates, stores locally, and awaits Supabase Storage upload for serverless consistency. */
+export async function savePhotoAsync(buffer: Buffer, declaredType?: string): Promise<StoredPhoto> {
+  const stored = savePhoto(buffer, declaredType);
+  const extension = PHOTO_EXTENSIONS[stored.contentType];
+  await uploadPhotoToSupabase(stored.id, extension, buffer, stored.contentType);
+  return stored;
+}
+
 /* ------------------------------------------------------------------ *
  * Reading and removal
  * ------------------------------------------------------------------ */
@@ -218,7 +275,25 @@ export function resolveStoredPhoto(id: string): Omit<StoredPhoto, "bytes"> | nul
   return null;
 }
 
-/** Reads by the storage path recorded on a booking. */
+/** Reads by id from local disk first, falling back to Supabase Storage across serverless instances. */
+export async function readPhotoAsync(id: string): Promise<PhotoPayload | null> {
+  const local = readPhoto(id);
+  if (local) return local;
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return null;
+  const remote = await downloadPhotoFromSupabase(id);
+  if (!remote) return null;
+  return { body: remote.body, contentType: remote.contentType, bytes: remote.bytes };
+}
+
+/** Confirms an uploaded photograph exists locally or in Supabase Storage. */
+export async function resolveStoredPhotoAsync(id: string): Promise<Omit<StoredPhoto, "bytes"> | null> {
+  const local = resolveStoredPhoto(id);
+  if (local) return local;
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return null;
+  const remote = await downloadPhotoFromSupabase(id);
+  if (!remote) return null;
+  return { id, path: photoStoragePath(id, remote.extension), contentType: remote.contentType };
+}
 export function readPhotoByPath(path: string | undefined | null): PhotoPayload | null {
   const id = photoIdFromPath(path);
   return id ? readPhoto(id) : null;

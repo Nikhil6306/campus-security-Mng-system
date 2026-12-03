@@ -1,5 +1,5 @@
 -- ---------------------------------------------------------------------------
--- 0024 — Harden Permissive RLS Policies (Remove `USING (true)` / `WITH CHECK (true)`)
+-- 0024 — Harden Permissive RLS Policies (Remove overly permissive boolean rules)
 --
 -- Replaces overly permissive RLS policies introduced in migrations 0014, 0019,
 -- and 0020 with role- and state-scoped restrictions.
@@ -39,7 +39,7 @@ create policy handover_items_read on public.shift_handover_items
   for select to authenticated using (public.is_staff());
 
 -- 2. Password Reset OTPs (0019): service_role bypasses RLS implicitly;
---    remove redundant USING (true) / WITH CHECK (true) and deny all anon/auth access.
+--    remove redundant permissive rules and deny all anon/auth access.
 drop policy if exists "Service role manages password reset otps" on public.password_reset_otps;
 drop policy if exists "Public cannot read OTP records" on public.password_reset_otps;
 create policy "Deny anon and authenticated access to password reset otps"

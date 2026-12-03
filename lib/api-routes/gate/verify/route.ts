@@ -1,5 +1,6 @@
 import { GATE_ROLES, mutationRoute, readBody } from "@/lib/server/http";
 import { verifyPass } from "@/lib/server/services/gate";
+import { syncBookingFromSupabase } from "@/lib/server/supabase-db";
 import { parse, verifySchema } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
@@ -15,6 +16,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   return mutationRoute(GATE_ROLES, async () => {
     const input = parse(verifySchema, await readBody(request));
+    await syncBookingFromSupabase(input);
     return verifyPass(input);
   });
 }

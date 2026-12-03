@@ -13,6 +13,7 @@ import {
   startMeeting,
 } from "@/lib/server/services/bookings";
 import { isAdminRole } from "@/lib/types";
+import { syncBookingFromSupabase } from "@/lib/server/supabase-db";
 import { parse, rejectSchema, rescheduleSchema } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
@@ -34,7 +35,8 @@ const actionSchema = z.object({
 
 export async function GET(_request: Request, { params }: Params) {
   const { id } = await params;
-  return authedRoute(STAFF_ROLES, (session) => {
+  return authedRoute(STAFF_ROLES, async (session) => {
+    await syncBookingFromSupabase({ bookingId: id });
     const booking = findVisit(id);
     if (!booking) throw notFound("No booking found for that reference.");
     // A host may only open the bookings addressed to them.
@@ -58,6 +60,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const body = (await readBody(request)) as Record<string, unknown>;
     const { action } = parse(actionSchema, body);
 
+    await syncBookingFromSupabase({ bookingId: id });
     const booking = findVisit(id);
     if (!booking) throw notFound("No booking found for that reference.");
 
